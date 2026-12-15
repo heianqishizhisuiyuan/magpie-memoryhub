@@ -187,7 +187,7 @@ async function readInputs(req, res) {
   return data;
 }
 
-export async function createLoginSession({ panelFetch, modelFetch, existingAuth, signal, status, timeoutMs = LOGIN_TIMEOUT_MS } = {}) {
+export async function createLoginSession({ panelFetch, modelFetch, existingAuth, signal, status, onValidated, timeoutMs = LOGIN_TIMEOUT_MS } = {}) {
   const route = "/" + crypto.randomBytes(18).toString("hex");
   const existing = existingAuth === undefined ? readExistingAuth() : existingAuth;
   const prefill = prefillOf(existing);
@@ -197,13 +197,14 @@ export async function createLoginSession({ panelFetch, modelFetch, existingAuth,
   const lifetime = new AbortController();
   let timer;
 
-  function finish(value) {
+  function finish(value, gateway, models) {
     if (lifetime.signal.aborted) return;
     clearTimeout(timer);
     lifetime.abort();
     server.close();
     server.closeAllConnections();
     result.resolve(value);
+    if (value.type === "success") onValidated?.(value.key, gateway, models);
   }
   const close = () => finish({ type: "failed", error: "登录已取消" });
   function wait(cancel) {
@@ -269,7 +270,7 @@ export async function createLoginSession({ panelFetch, modelFetch, existingAuth,
         return fail(res, 409, "所选模型已不可用，请刷新模型列表后重新选择", true);
       }
       // 等成功响应写完再关闭连接，避免浏览器把已保存的配置报成网络错误。
-      res.once("finish", () => finish({ type: "success", key: checked.key, metadata: checked.metadata }));
+      res.once("finish", () => finish({ type: "success", key: checked.key, metadata: checked.metadata }, gateway, models));
       respond(res, 200, { ok: true });
     } catch {
       if (!res.headersSent && !res.destroyed) fail(res, 500, "本机登录服务处理失败，请重新登录");

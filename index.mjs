@@ -5,7 +5,7 @@ import {
 import { createLoginSession } from "./src/login.mjs";
 import { showMagpie } from "./src/desktop.mjs";
 
-function buildMethod(status, focus = showMagpie) {
+function buildMethod(options, focus = showMagpie) {
   return {
     type: "oauth",
     label: "登录 MemoryHub",
@@ -13,7 +13,7 @@ function buildMethod(status, focus = showMagpie) {
       if (signal?.aborted) return { type: "failed", error: "登录已取消" };
       let session;
       try {
-        session = await createLoginSession({ signal, status });
+        session = await createLoginSession({ ...options, signal });
       } catch (err) {
         return { type: "failed", error: `无法启动本地登录页：${err?.message || String(err)}` };
       }
@@ -27,7 +27,8 @@ function buildMethod(status, focus = showMagpie) {
           const result = await session.wait(callbackSignal);
           if (result.type === "success" && !focused) {
             focused = true;
-            try { await focus(); } catch { /* 唤起窗口失败不影响登录。 */ }
+            // Magpie 收到回调才会保存账号，不等待桌面助手退出。
+            void Promise.resolve().then(focus).catch(() => {});
           }
           return result;
         },
@@ -38,6 +39,15 @@ function buildMethod(status, focus = showMagpie) {
 
 export async function MemoryHubAuthPlugin() {
   const status = {};
+  // 登录后 Magpie 会立即加载模型。仅为这一次加载保留提交时核对的列表。
+  let submitted;
+  function onValidated(key, gateway, models) {
+    clearTimeout(submitted?.timer);
+    const timer = setTimeout(() => { submitted = undefined; }, 10_000);
+    timer.unref();
+    submitted = { key, gateway, models, timer, at: Date.now() };
+  }
+
   return {
     config: async (cfg) => {
       cfg.provider ??= {};
@@ -53,7 +63,7 @@ export async function MemoryHubAuthPlugin() {
 
     auth: {
       provider: PROVIDER,
-      methods: [buildMethod(status)],
+      methods: [buildMethod({ status, onValidated })],
       async loader(getAuth) {
         const auth = await getAuth();
         return {
@@ -80,20 +90,28 @@ export async function MemoryHubAuthPlugin() {
 
     provider: {
       id: PROVIDER,
-      async models(provider, { auth } = {}) {
+      async models(provider, { auth, refresh } = {}) {
         const previous = provider?.models ?? {};
         if (!auth) return previous;
         const enabled = auth.metadata?.enabledModels;
         let models;
         try {
-          const raw = await listGatewayModels(resolveGateway(auth));
+          const gateway = resolveGateway(auth);
+          let snapshot;
+          if (submitted && submitted.key === auth.key && submitted.gateway.mode === gateway.mode &&
+              submitted.gateway.root === gateway.root && submitted.gateway.key === gateway.key) {
+            clearTimeout(submitted.timer);
+            if (!refresh) snapshot = submitted;
+            submitted = undefined;
+          }
+          const raw = snapshot?.models ?? await listGatewayModels(gateway);
           const chosen = usableModels(raw, enabled);
           if (!chosen.length) {
             throw new Error(raw.length ? "网关没有匹配的已启用模型，请重新登录并检查选择" : "网关没有返回可用模型");
           }
           models = Object.fromEntries(chosen.map((item) => [item.id, mapModel(item)]));
-          status.lastSuccess = Date.now();
-          status.source = "实时";
+          status.lastSuccess = snapshot?.at ?? Date.now();
+          status.source = snapshot ? "登录时已核对" : "实时";
         } catch (err) {
           status.lastError = modelError(err);
           models = fallbackModels(previous, status.lastError, enabled);

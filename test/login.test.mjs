@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { showMagpie } from "../src/desktop.mjs";
 import { PROVIDER, MEMORYHUB_CLIENTS } from "../src/gateway.mjs";
 import { validateLoginInputs, normalizeUserKey, createLoginSession } from "../src/login.mjs";
-import { _internal } from "../index.mjs";
+import { _internal, MemoryHubAuthPlugin } from "../index.mjs";
 import { USER_KEY, MANUAL_KEY, setupConfig, sampleModels, mockFetch } from "./fixtures.mjs";
 
 test("登录方式是 OAuth 浏览器表单，可取消等待", async () => {
@@ -286,6 +286,70 @@ test("仅成功后唤起一次，启动器失败不影响结果", async (t) => {
   assert.equal((await waiting).type, "success");
   assert.equal((await auth.callback()).type, "success");
   assert.equal(calls, 1);
+});
+
+test("登录回调不等桌面助手退出，异步唤起失败不影响登录", { timeout: 2000 }, async (t) => {
+  const mock = mockFetch(async () => Response.json(sampleModels));
+  t.after(mock.restore);
+  const desktop = Promise.withResolvers();
+  const focus = t.mock.fn(() => desktop.promise);
+  const cancel = new AbortController();
+  t.after(() => cancel.abort());
+  const login = await _internal.buildMethod({}, focus).authorize({}, cancel);
+  const waiting = login.callback();
+  assert.equal((await post(login, payload)).status, 200);
+  assert.equal((await waiting).type, "success");
+  assert.equal(focus.mock.callCount(), 1);
+  desktop.reject(new Error("no desktop"));
+  assert.equal((await login.callback()).type, "success");
+  assert.equal(focus.mock.callCount(), 1);
+});
+
+test("首次自动加载复用提交校验的模型，按账号、网关和密钥隔离，手动刷新仍请求网关", async (t) => {
+  const previous = process.env.MAGPIE_WEB_URL;
+  process.env.MAGPIE_WEB_URL = "test";
+  t.after(() => {
+    if (previous === undefined) delete process.env.MAGPIE_WEB_URL;
+    else process.env.MAGPIE_WEB_URL = previous;
+  });
+  const mock = mockFetch(async () => Response.json(sampleModels));
+  t.after(mock.restore);
+  const hooks = await MemoryHubAuthPlugin();
+  const cancel = new AbortController();
+  t.after(() => cancel.abort());
+  async function submit(form = payload) {
+    const login = await hooks.auth.methods[0].authorize({}, cancel);
+    const waiting = login.callback();
+    assert.equal((await post(login, form)).status, 200);
+    const result = await waiting;
+    assert.equal(result.type, "success");
+    return { type: "api", key: result.key, metadata: structuredClone(result.metadata) };
+  }
+  const auth = await submit();
+  assert.equal(mock.calls.length, 1);
+  await hooks.provider.models({}, { auth: { ...auth, key: "another-user" } });
+  await hooks.provider.models({}, { auth: { ...auth, metadata: { ...auth.metadata, manualUrl: "https://other.example" } } });
+  await hooks.provider.models({}, { auth: { ...auth, metadata: { ...auth.metadata, manualKey: "another-key" } } });
+  assert.equal(mock.calls.length, 4);
+  const models = await hooks.provider.models({}, { auth });
+  assert.equal(mock.calls.length, 4);
+  assert.deepEqual(Object.keys(models), payload.enabledModels);
+  assert.equal(models[payload.enabledModels[0]].limit.context, 1000000);
+  await hooks.provider.models({}, { auth });
+  assert.equal(mock.calls.length, 5);
+  await submit();
+  await hooks.provider.models({}, { auth, refresh: true });
+  assert.equal(mock.calls.length, 7);
+
+  setupConfig();
+  const local = await submit({ ...payload, gateway: "local", manualUrl: undefined, manualKey: undefined });
+  assert.equal(mock.calls.at(-1).url, "http://127.0.0.1:3425/v1/models");
+  assert.deepEqual(await hooks.provider.models({}, { auth: local }), models);
+  assert.equal(mock.calls.length, 8);
+  const next = await hooks.auth.methods[0].authorize({}, cancel);
+  const options = await (await httpFetch(next.url + "/options")).json();
+  assert.equal(options.status.source, "登录时已核对");
+  assert.ok(!JSON.stringify(options).includes(USER_KEY));
 });
 
 test("Web 与 SSH 环境均不启动桌面助手或应用", async (t) => {
