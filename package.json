@@ -1,6 +1,6 @@
 {
   "name": "magpie-memoryhub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Magpie provider plugin for self-deployed TencentDB Agent Memory (MemoryHub) with automatic model discovery",
   "type": "module",
   "main": "./index.mjs",
