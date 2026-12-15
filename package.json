@@ -1,0 +1,34 @@
+{
+  "name": "magpie-memoryhub",
+  "version": "0.1.0",
+  "description": "Magpie provider plugin for self-deployed TencentDB Agent Memory (MemoryHub) with automatic model discovery",
+  "type": "module",
+  "main": "./index.mjs",
+  "files": [
+    "index.mjs",
+    "src",
+    "README.md"
+  ],
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "magpie",
+    "magpie-plugin",
+    "memoryhub"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "magpie": {
+    "name": "magpie-memoryhub",
+    "summary": {
+      "en": "Magpie provider for MemoryHub: browser sign-in, dynamic client endpoints, auto models from your own Magpie gateway",
+      "zh": "Magpie 的 MemoryHub 插件：浏览器表单登录、动态发现客户端接入地址、自动从自己的 Magpie 网关获取模型"
+    },
+    "maxConcurrency": 8
+  }
+}
