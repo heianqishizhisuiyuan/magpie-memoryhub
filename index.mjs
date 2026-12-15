@@ -1,15 +1,11 @@
+import { memoryHubBase, resolveGateway } from "./src/gateway.mjs";
 import {
-  PROVIDER,
-  memoryHubBase,
-  resolveGateway,
-  listGatewayModels,
-  mapModel,
-  isOwnOrRoutingGroup,
-  fallbackModels,
-} from "./src/gateway.mjs";
+  PROVIDER, listGatewayModels, mapModel, usableModels, fallbackModels, modelError,
+} from "./src/models.mjs";
 import { createLoginSession } from "./src/login.mjs";
+import { showMagpie } from "./src/desktop.mjs";
 
-function buildMethod() {
+function buildMethod(status, focus = showMagpie) {
   return {
     type: "oauth",
     label: "登录 MemoryHub",
@@ -17,30 +13,31 @@ function buildMethod() {
       if (signal?.aborted) return { type: "failed", error: "登录已取消" };
       let session;
       try {
-        session = await createLoginSession();
+        session = await createLoginSession({ signal, status });
       } catch (err) {
         return { type: "failed", error: `无法启动本地登录页：${err?.message || String(err)}` };
       }
-      const onAbort = () => session.close();
-      signal?.addEventListener("abort", onAbort, { once: true });
+      if (signal?.aborted) return session.wait();
+      let focused = false;
       return {
         url: session.url,
-        instructions: "已打开浏览器登录页，请一次填写 MemoryHub 用户 Key、接入地址和模型网关；提交后这里会自动完成登录。",
+        instructions: "请在浏览器中选择接入地址和模型。保存后若未自动切换，请手动返回 Magpie。",
         method: "auto",
         async callback(_code, { signal: callbackSignal } = {}) {
-          try {
-            return await session.wait(callbackSignal || signal);
-          } finally {
-            signal?.removeEventListener("abort", onAbort);
-            session.close();
+          const result = await session.wait(callbackSignal);
+          if (result.type === "success" && !focused) {
+            focused = true;
+            try { await focus(); } catch { /* 唤起窗口失败不影响登录。 */ }
           }
+          return result;
         },
       };
     },
   };
 }
 
-export async function MemoryHubAuthPlugin({ client } = {}) {
+export async function MemoryHubAuthPlugin() {
+  const status = {};
   return {
     config: async (cfg) => {
       cfg.provider ??= {};
@@ -56,7 +53,7 @@ export async function MemoryHubAuthPlugin({ client } = {}) {
 
     auth: {
       provider: PROVIDER,
-      methods: [buildMethod()],
+      methods: [buildMethod(status)],
       async loader(getAuth) {
         const auth = await getAuth();
         return {
@@ -64,7 +61,7 @@ export async function MemoryHubAuthPlugin({ client } = {}) {
           apiKey: auth?.key ?? "",
           async fetch(input, init) {
             const gateway = resolveGateway(auth);
-            const headers = new Headers(init?.headers);
+            const headers = new Headers(init?.headers ?? input?.headers);
             headers.set("p-url", gateway.root);
             headers.set("p-api-key", gateway.key);
             return fetch(input, { ...init, headers });
@@ -74,9 +71,9 @@ export async function MemoryHubAuthPlugin({ client } = {}) {
     },
 
     "chat.headers": async (input, output) => {
-      const pid = String(input?.provider?.info?.id ?? input?.model?.providerID ?? "");
+      const pid = input?.provider?.info?.id ?? input?.model?.providerID;
       // Magpie 网关不一定把客户端的会话头带给上游；MemoryHub 靠它触发首次对话的资产选择。
-      if (input?.sessionID && /^(?:magpie-)?memoryhub(?:-plugin(?:-\d+)?)?$/i.test(pid)) {
+      if (input?.sessionID && pid === PROVIDER) {
         output.headers["x-claude-code-session-id"] = input.sessionID;
       }
     },
@@ -86,34 +83,23 @@ export async function MemoryHubAuthPlugin({ client } = {}) {
       async models(provider, { auth } = {}) {
         const previous = provider?.models ?? {};
         if (!auth) return previous;
-        let gateway;
+        const enabled = auth.metadata?.enabledModels;
+        let models;
         try {
-          gateway = resolveGateway(auth);
-        } catch (err) {
-          return fallbackModels(previous, err?.message || String(err));
-        }
-        try {
-          const raw = await listGatewayModels(gateway);
-          const usable = raw.filter((item) => item?.id && !isOwnOrRoutingGroup(item));
-          if (!usable.length) {
-            return fallbackModels(previous, "模型网关没有返回可用模型（已过滤 memoryhub 自身模型和路由组）");
-          }
-          const enabled = Array.isArray(auth?.metadata?.enabledModels)
-            ? auth.metadata.enabledModels.filter((id) => typeof id === "string" && id)
-            : [];
-          const chosen = enabled.length ? usable.filter((item) => enabled.includes(item.id)) : usable;
+          const raw = await listGatewayModels(resolveGateway(auth));
+          const chosen = usableModels(raw, enabled);
           if (!chosen.length) {
-            return fallbackModels(previous, "已启用的模型在当前模型网关中不可用，请重新登录 MemoryHub 刷新模型列表");
+            throw new Error(raw.length ? "网关没有匹配的已启用模型，请重新登录并检查选择" : "网关没有返回可用模型");
           }
-          const models = {};
-          for (const item of chosen) models[item.id] = mapModel(item);
-          return models;
+          models = Object.fromEntries(chosen.map((item) => [item.id, mapModel(item)]));
+          status.lastSuccess = Date.now();
+          status.source = "实时";
         } catch (err) {
-          return fallbackModels(
-            previous,
-            `无法从模型网关获取模型列表：${err?.message || err}。请确认网关可访问且已登录。`,
-          );
+          status.lastError = modelError(err);
+          models = fallbackModels(previous, status.lastError, enabled);
+          status.source = Object.keys(models).length ? "历史回退" : "无可用模型";
         }
+        return models;
       },
     },
   };

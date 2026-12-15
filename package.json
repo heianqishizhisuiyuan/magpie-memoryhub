@@ -29,6 +29,7 @@
       "en": "Magpie provider for MemoryHub: browser sign-in, dynamic client endpoints, auto models from your own Magpie gateway",
       "zh": "Magpie 的 MemoryHub 插件：浏览器表单登录、动态发现客户端接入地址、自动从自己的 Magpie 网关获取模型"
     },
-    "maxConcurrency": 8
+    "maxConcurrency": 8,
+    "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA2NCA2NCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJnIiB4MT0iMCIgeTE9IjAiIHgyPSI2NCIgeTI9IjY0IiBncmFkaWVudFVuaXRzPSJ1c2VyU3BhY2VPblVzZSI+PHN0b3Agb2Zmc2V0PSIwIiBzdG9wLWNvbG9yPSIjMjU2M0VCIi8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjMDg5MUIyIi8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjY0IiBoZWlnaHQ9IjY0IiByeD0iMTYiIGZpbGw9InVybCgjZykiLz48ZyBzdHJva2U9IiNmZmYiIHN0cm9rZS13aWR0aD0iMy41IiBzdHJva2UtbGluZWNhcD0icm91bmQiIG9wYWNpdHk9Ii45NSI+PHBhdGggZD0iTTMyIDMyIDE3IDIwTTMyIDMyIDQ3IDIwTTMyIDMyIDMyIDQ5Ii8+PC9nPjxnIGZpbGw9IiNmZmYiPjxjaXJjbGUgY3g9IjMyIiBjeT0iMzIiIHI9IjYiLz48Y2lyY2xlIGN4PSIxNyIgY3k9IjIwIiByPSI0LjUiLz48Y2lyY2xlIGN4PSI0NyIgY3k9IjIwIiByPSI0LjUiLz48Y2lyY2xlIGN4PSIzMiIgY3k9IjQ5IiByPSI0LjUiLz48L2c+PC9zdmc+"
   }
 }

@@ -1,88 +1,98 @@
 # magpie-memoryhub
 
-将 Magpie 接入自部署的 TencentDB Agent Memory（MemoryHub）。通过浏览器配置客户端入口，从本机 Magpie、远程 Magpie 或自定义模型服务自动获取模型列表。
+让 Magpie 通过自部署的 TencentDB Agent Memory（MemoryHub）调用已有的模型服务。插件提供浏览器登录页，可自动发现 MemoryHub 实例，并从本机 Magpie、远程 Magpie 或自定义网关获取模型列表。
 
-> **使用前确认**：推理请求会将模型网关地址和密钥通过 `p-url`、`p-api-key` 发给所选的 MemoryHub 实例。请只使用你信任的服务，优先使用 HTTPS，不要在仓库或 Issue 中上传真实配置、密钥和登录链接。
+登录页可为每个实例生成 CodeBuddy、Claude Code、WorkBuddy、Codex、DeepSeek Harness（dsh）、OpenCode、OpenClaw、Hermes 和 Pi 的接入地址。
 
-## 它做了什么
+> [!IMPORTANT]
+> 推理时，插件会通过 `p-url` 和 `p-api-key` 请求头，把**模型网关地址和密钥**发送给所选的 MemoryHub 实例。请只连接可信实例，优先使用 HTTPS。不要在仓库、Issue 或截图中公开真实密钥、配置文件或临时登录链接。
 
-点击登录后，Magpie 会启动本机临时登录页并在浏览器中打开，**一页表单**一次填完所有信息：
+## 快速开始
 
-1. **MemoryHub 用户 Key**：从你的 MemoryHub 面板 API Keys 页面获取用户 key（`sk-mem-…`）。
-2. **MemoryHub 接入地址**：
-   - 填写 MemoryHub 面板地址（例如 `http://<memoryhub-host>:8125/#/team/api-keys`），插件会自动请求面板公开接口 `GET /api/v1/meta/instances` 读取实例，并按面板同样规则生成全部客户端入口供下拉选择：CodeBuddy、Claude Code、WorkBuddy、Codex、deepseek harness (dsh)、OpenCode、OpenClaw、Hermes、Pi。
-   - 也可以选择「手动填写接入地址」直接粘贴完整客户端接入地址。
-   - 面板地址不写死具体部署 IP；会随登录信息保存，重新登录时自动预填，也可用环境变量 `MEMORYHUB_PANEL_URL` 提供默认值。
-3. **模型服务**：选择模型服务来源：
-   - **本机 Magpie 模型服务（自动）**：自动读取 `gateway.json` 端口、`caller-keys.json` / `settings.json` 里的 LAN key，并探测本机局域网 IP，**无需手填**。
-   - **Remote Magpie（`preset: remote-magpie`）**：自动列出 `providers.json` 里配置的远端网关。
-   - **手动填写**：用于任意模型服务或自定义网关，填写**模型服务地址**（例如 `https://api.deepseek.com` 或 Magpie 网关地址）和**模型服务密钥（API Key）**。
-4. **可用模型**：选择模型服务后自动从该网关 `/v1/models` 拉取并展示可用模型，可搜索、刷新并通过勾选决定启用哪些模型（默认全选，至少启用一个）；选择会保存到登录信息，插件只向 Magpie 暴露已启用的模型。
+使用前请安装 Magpie，准备好 MemoryHub 面板地址或客户端接入地址，以及面板 **API Keys** 页面中的用户 Key。确认所选模型网关既能从本机访问，也能从 MemoryHub 所在的服务器访问。
 
-登录页会预填当前配置（不含密码类字段）；重新登录时用户 Key / 手动网关 key 留空即保持不变，可用来修改接入地址、网关地址或更换 key。提交后页面自动通知 Magpie 完成登录。
-
-之后：
-
-- 模型列表从所选网关 `/v1/models` 实时拉取，过滤 `magpie-memoryhub` / `memoryhub` / `memoryhub-plugin` 自身模型和 `auto/*` 路由组，避免回环。
-- 推理请求发往 MemoryHub，同时注入 `p-url`（网关根地址）和 `p-api-key`（网关 key）请求头，由 MemoryHub 转发回你的网关。
-- MemoryHub 入口不以 `/v1` 结尾时自动补全 `/v1`（Pi 入口自带 `/v1`，不会重复拼接）。
-- 通过 `chat.headers` 将 Claude Code 会话 ID 以 `x-claude-code-session-id` 补回上游，保证 MemoryHub 在有会话的首次对话中弹出资产选择（AskUserQuestion）。
-- 网关不可达时回退到 Magpie 提供的历史模型列表（带 `magpie.fellBackWhy` 提示）。首次使用时可能没有历史列表。
-
-## 安装
-
-需要已安装 Magpie，并能访问你的 MemoryHub 实例和模型服务。从 GitHub 安装：
+### 1. 安装并登录
 
 ```bash
 magpie plugin add github:heianqishizhisuiyuan/magpie-memoryhub
-```
-
-也可以将仓库克隆到本地，在其上级目录执行 `magpie plugin add ./magpie-memoryhub`。
-
-## 使用
-
-在 Magpie 界面的 Providers 里添加 `magpie-memoryhub` 并点击登录，或执行：
-
-```bash
 magpie plugin login magpie-memoryhub
 ```
 
-浏览器打开登录表单，填写并提交后回到 Magpie 即可。想修改配置时重新登录同一入口，表单会预填当前值。
+安装后也可以在 Magpie 的 **Providers** 中选择 `magpie-memoryhub`，点击「登录」。浏览器会打开本机临时登录页，页面有效期为 5 分钟。
 
-登录后用 `magpie provider models magpie-memoryhub` 或 `magpie provider test magpie-memoryhub <model>` 验证；然后在客户端里重新选择 `magpie-memoryhub` 下的模型。
+### 2. 在浏览器中配置
 
-## 环境变量
-
-| 变量 | 作用 |
+| 登录页选项 | 填写方式 |
 | --- | --- |
-| `MEMORYHUB_PANEL_URL` | MemoryHub 管理面板地址（如 `http://<memoryhub-host>:8125`），登录页「面板地址」的默认值，用于获取实例接入地址；不配置时在登录页填写并随配置保存 |
-| `MEMORYHUB_ANTHROPIC_BASE` | 未在登录时选择接入地址时的可选兜底入口；写成不带 `/v1` 或带 `/v1` 都可以，插件会自动补全 `/v1` |
-| `MAGPIE_CONFIG_DIR` | 指定 Magpie 配置目录（默认 `~/.config/magpie`，测试沙箱用） |
+| MemoryHub 面板地址 | 粘贴面板地址，如 `https://panel.example.com`，点击「获取地址列表」。已有完整客户端接入地址时可留空。 |
+| 客户端接入地址 | 选择客户端类型和实例，或选择「手动填写接入地址」，填入如 `https://hub.example.com/claude-code/default` 的完整地址。插件会自动补全 `/v1`。 |
+| MemoryHub 用户 Key | 填写面板生成的 `sk-mem-…`，用于访问 MemoryHub。这里不要填模型服务的 API Key。 |
+| 模型服务 | 从下方三种来源中选择一种。选定后，插件会自动获取模型列表。 |
+| 可用模型 | 首次默认全选。可按名称或 ID 搜索，至少保留一个模型。 |
 
-## 与旧 provider 的迁移
+**模型服务怎么选？**
 
-- 旧版本的插件 provider id 为 `memoryhub`，更早的手动 provider 也是 `memoryhub`。新版本统一改为 `magpie-memoryhub`，`providers.json` 里旧的 `memoryhub` 手动配置不会与新插件重名，但需要重新登录新插件生成 `magpie-memoryhub` 的登录信息，并重新选择模型。
-- `plugin-auth.json` 里旧的 `memoryhub` 账号条目不会自动迁移（密码类字段不会回显）；重新登录 `magpie-memoryhub` 后如不需要可手动清理旧条目。
-- 客户端配置（如 Claude Code / Claude 桌面版里已选的模型）里如果还引用 `memoryhub-plugin/...` 或 `memoryhub/...`，需要改选 `magpie-memoryhub/...` 下的模型。
+- **本机 Magpie**：开启局域网共享，插件会自动读取地址和密钥。有多个网卡时，选择 MemoryHub 能访问的地址。
+- **远程 Magpie**：选择已在 Magpie 中配置的远程网关，插件会沿用它的地址和密钥。
+- **手动填写**：填写模型服务地址及其 API Key。服务需要提供 `/v1/models` 接口，并能处理 MemoryHub 转发的推理请求。
 
-## 排查
+点击「登录并返回 Magpie」。看到「登录成功」后，如果系统没有自动切换窗口，手动打开 Magpie 即可，无需重复提交。
 
-- **登录页打不开 / 无法连接本机登录服务**：回到 Magpie 重新点击登录；登录页由本机 `127.0.0.1` 临时服务提供，5 分钟内有效。
-- **获取接入地址失败**：确认填写的是可访问的 MemoryHub 面板地址，浏览器能打开该面板；可临时改用手动填写 Anthropic 接入地址。
-- **模型列表为空 / 回退提示**：看 `magpie plugin` 或日志里的 `plugin: …` 行；确认所选网关可访问、已登录，且网关的 `/v1/models` 能返回模型。
-- **本机网关不可选**：确认 `settings.json` 中 `lan` 不为 `false`、`caller-keys.json` 有 `lan: true` 的 key、机器有局域网 IPv4 地址；否则改选「手动填写」。
-- **远端网关不在列表**：`providers.json` 里需要存在 `preset: "remote-magpie"` 的 provider；或直接手动填写。
-- **401/403**：检查 MemoryHub 用户 Key 是否有效；手动模式下检查 `p-api-key` 是否是网关 key（不是 MemoryHub 的 key）。
+### 3. 验证并使用
 
-## 测试
-
-在项目目录使用 Node.js 22 或更高版本运行：
+先查看可用模型：
 
 ```bash
-node --test test/gateway.test.mjs
+magpie provider models magpie-memoryhub
 ```
 
-测试使用模拟网关和示例数据，无需提供真实密钥。
+**能列出模型不代表推理可用。** 登录页直接从网关获取模型，不验证 MemoryHub 用户 Key。用列表中的模型 ID 替换下例的 `codearts/glm-5.3`，发送一次真实测试请求，可能产生费用：
+
+```bash
+magpie provider test magpie-memoryhub codearts/glm-5.3
+```
+
+测试成功后，在客户端中选择 `magpie-memoryhub` 下的模型。推理请求会先到达 MemoryHub，再由它转发给所选网关。若 Magpie 提供了会话 ID，插件会通过 `x-claude-code-session-id` 请求头将其传给 MemoryHub，用于支持 Claude Code 首次对话时的资产选择。
+
+## 修改配置与刷新模型
+
+重新登录即可修改配置。登录页不会显示已保存的密钥，标有「已保存，可留空」的字段无需重填。如果客户端地址的协议、主机或端口发生变化，请重新填写用户 Key；如果手动配置的网关根地址发生变化，请重新填写网关 API Key。
+
+- **刷新与保存**：在同一网关刷新时保留仍可用的选择。保存前会重新获取模型列表；网关不可达或所选模型已下线时不会保存。
+- **模型过滤**：插件只展示已启用的模型，并排除 `magpie-memoryhub` 自身模型、`auto/*` 和标记为路由组的模型，避免请求回环。
+- **历史回退**：运行时获取模型失败，插件会从 Magpie 提供的历史列表中恢复符合上述条件的模型。首次使用可能没有历史记录。
+
+## 常见问题
+
+在登录页展开「连接诊断」，可以查看实例、网关、模型数量、刷新时间和最近的错误。
+
+| 现象 | 处理方法 |
+| --- | --- |
+| 登录页打不开或已过期 | 在运行 Magpie 的电脑上重新发起登录。登录服务仅监听 `127.0.0.1`。 |
+| 无法获取实例 | 检查面板地址及其 `/api/v1/meta/instances` 接口是否能在 6 秒内响应，或改为手动填写客户端接入地址。 |
+| 找不到本机网关 | 确认 Magpie 正在运行，已开启局域网共享，有可用的网关密钥和局域网地址。 |
+| 找不到远程网关 | 检查 `providers.json` 中的远程服务是否设置了 `preset: "remote-magpie"`，并且地址和密钥均已配置。 |
+| 模型列表为空或显示历史回退 | 检查网关的 `/v1/models` 和模型选择，再点击「刷新模型列表」。获取列表限时 8 秒，包含本机重试。 |
+| 能列出模型，但推理连接失败 | 从 MemoryHub 所在的服务器检查网关地址和端口是否可达。使用本机 Magpie 时，尤其要确认服务器能访问所选的局域网地址。 |
+| 返回 401 或 403 | 获取模型列表时失败，检查网关 API Key；推理时失败，先检查 MemoryHub 用户 Key，再检查网关 API Key。 |
+
+## 环境变量（可选）
+
+| 变量 | 用途 |
+| --- | --- |
+| `MEMORYHUB_PANEL_URL` | 登录页的默认面板地址，已保存的地址优先。 |
+| `MEMORYHUB_ANTHROPIC_BASE` | 未保存客户端接入地址时使用的默认入口，可带或不带 `/v1`。 |
+| `MAGPIE_CONFIG_DIR` | 指定 Magpie 配置目录。未设置时使用 `$XDG_CONFIG_HOME/magpie`，若 `XDG_CONFIG_HOME` 也未设置则使用 `~/.config/magpie`。 |
+
+## 本地开发
+
+在仓库的上级目录执行 `magpie plugin add ./magpie-memoryhub` 可安装本地版本。运行测试需要 Node.js 22 或更高版本，在仓库根目录执行：
+
+```bash
+npm test
+```
+
+测试使用临时配置目录和模拟网关，不会启动真实客户端或发起模型推理。
 
 ## 许可证
 

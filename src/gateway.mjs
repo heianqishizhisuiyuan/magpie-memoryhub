@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export const PROVIDER = "magpie-memoryhub";
+export { PROVIDER, isOwnOrRoutingGroup, mapModel, listGatewayModels, fallbackModels } from "./models.mjs";
 
 export const MEMORYHUB_CLIENTS = [
   { id: "codebuddy", label: "CodeBuddy", path: (id) => `/codebuddy/${id}` },
@@ -20,7 +20,7 @@ export function memoryHubPanelUrl() {
   const raw = String(process.env.MEMORYHUB_PANEL_URL || "").trim();
   if (!raw) return "";
   const panel = normalizePanelUrl(raw);
-  return panel.error ? raw.replace(/\/+$/, "") : panel.url;
+  return panel.url ?? "";
 }
 
 // 登录时用户下拉选择的接入地址；没有保存时回退环境变量。
@@ -51,7 +51,10 @@ export function normalizeMemoryHubBase(value) {
   if (!/^https?:$/.test(parsed.protocol)) {
     return { error: "地址必须以 http:// 或 https:// 开头" };
   }
-  return { base: s.replace(/\/+$/, "") };
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return { error: "接入地址不能包含账号、密码、查询参数或片段" };
+  }
+  return { base: parsed.href.replace(/\/+$/, "") };
 }
 
 export function normalizePanelUrl(value) {
@@ -67,6 +70,7 @@ export function normalizePanelUrl(value) {
   if (!/^https?:$/.test(parsed.protocol)) {
     return { error: "MemoryHub 面板地址必须以 http:// 或 https:// 开头" };
   }
+  if (parsed.username || parsed.password) return { error: "面板地址不能包含账号或密码" };
   let pathname = parsed.pathname.replace(/\/+$/, "");
   pathname = pathname.replace(/\/api\/v1\/meta\/instances$/i, "");
   const url = `${parsed.origin}${pathname}`.replace(/\/+$/, "");
@@ -74,13 +78,13 @@ export function normalizePanelUrl(value) {
 }
 
 // 从 MemoryHub 面板读取实例。面板地址由用户配置，不写死具体部署 IP。
-export async function fetchMemoryHubInstances(panelUrl, fetchFn = globalThis.fetch) {
+export async function fetchMemoryHubInstances(panelUrl, fetchFn = globalThis.fetch, cancel) {
   const panel = normalizePanelUrl(panelUrl);
   if (panel.error) throw new Error(panel.error);
-  const signal = typeof AbortSignal?.timeout === "function" ? AbortSignal.timeout(6000) : undefined;
+  const timeout = AbortSignal.timeout(6000);
   const res = await fetchFn(`${panel.url}/api/v1/meta/instances`, {
     headers: { accept: "application/json" },
-    signal,
+    signal: cancel ? AbortSignal.any([cancel, timeout]) : timeout,
   });
   if (!res.ok) throw new Error(`MemoryHub 面板返回 HTTP ${res.status}`);
   const body = await res.json();
@@ -96,7 +100,7 @@ export function memoryHubAddressOptions(instances = []) {
       .trim()
       .replace(/\/+$/, "");
     const instanceId = String(item?.instance_id ?? item?.id ?? "").trim();
-    if (!proxy || !instanceId) continue;
+    if (!instanceId || normalizeMemoryHubBase(proxy).error) continue;
     const instanceName = String(item?.instance_name ?? item?.name ?? instanceId);
     for (const client of MEMORYHUB_CLIENTS) {
       const base = `${proxy}${client.path(instanceId)}`;
@@ -169,7 +173,10 @@ export function normalizeUrl(value) {
   if (!/^https?:$/.test(parsed.protocol)) {
     return { error: "模型服务地址必须以 http:// 或 https:// 开头" };
   }
-  const root = gatewayRoot(s);
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return { error: "模型服务地址不能包含账号、密码、查询参数或片段" };
+  }
+  const root = gatewayRoot(parsed.href);
   if (!root) return { error: "模型服务地址格式不正确" };
   return { root };
 }
@@ -308,7 +315,7 @@ export function remoteGateways() {
   const out = [];
   for (const item of list) {
     if (!item || item.preset !== "remote-magpie") continue;
-    const root = gatewayRoot(item.anthropic || item.chat || item.responses || item.url || "");
+    const root = normalizeUrl(gatewayRoot(item.anthropic || item.chat || item.responses || item.url || "")).root;
     const key = typeof item.key === "string" ? item.key.trim() : "";
     if (!root || !key) continue;
     out.push({
@@ -349,10 +356,8 @@ export function gatewayOptions() {
   return options;
 }
 
-export function defaultGatewayMode() {
-  const options = gatewayOptions();
-  const local = options.find((o) => o.value === "local" || o.value.startsWith("local:"));
-  return local ? local.value : options[0]?.value ?? "manual";
+export function defaultGatewayMode(options = gatewayOptions()) {
+  return options[0]?.value ?? "manual";
 }
 
 export function resolveGateway(auth) {
@@ -361,24 +366,23 @@ export function resolveGateway(auth) {
     typeof metadata.gateway === "string" && metadata.gateway
       ? metadata.gateway
       : defaultGatewayMode();
-  const loopback = `http://127.0.0.1:${gatewayPort().port}`;
 
   if (mode === "manual") {
     const url = normalizeUrl(metadata.manualUrl);
     if (url.error) throw new Error(`模型服务配置无效：${url.error}。请重新登录 MemoryHub 插件并填写模型服务地址和密钥。`);
     const key = normalizeKey(metadata.manualKey);
     if (key.error) throw new Error(`模型服务配置无效：${key.error}。请重新登录 MemoryHub 插件并填写模型服务地址和密钥。`);
-    return { mode, root: url.root, key: key.key, loopback };
+    return { mode, root: url.root, key: key.key };
   }
 
   if (mode.startsWith("remote:")) {
     const id = mode.slice("remote:".length);
     const live = remoteGateways().find((item) => item.id === id);
-    if (live) return { mode, root: live.root, key: live.key, loopback };
+    if (live) return { mode, root: live.root, key: live.key };
     if (typeof metadata.pUrl === "string" && typeof metadata.pApiKey === "string") {
       const url = normalizeUrl(metadata.pUrl);
       const key = normalizeKey(metadata.pApiKey);
-      if (!url.error && !key.error) return { mode, root: url.root, key: key.key, loopback };
+      if (!url.error && !key.error) return { mode, root: url.root, key: key.key };
     }
     throw new Error(`未找到远程 Magpie 模型服务「${id}」，请重新登录 MemoryHub 插件并重新选择模型服务来源。`);
   }
@@ -390,6 +394,7 @@ export function resolveGateway(auth) {
     throw new Error(`未找到本机 Magpie 模型服务地址「${wanted}」，请重新登录 MemoryHub 插件并重新选择模型服务来源。`);
   }
 
+  if (mode !== "local") throw new Error("未知的模型服务来源，请重新选择");
   const local = localGatewayInfo();
   if (!local.available) {
     throw new Error(
@@ -397,125 +402,4 @@ export function resolveGateway(auth) {
     );
   }
   return { mode: "local", root: local.root, key: local.key, loopback: local.loopback };
-}
-
-function isOwnProviderName(name) {
-  const s = String(name ?? "");
-  // 过滤新 provider id 以及旧版本插件/手动 provider 重名时产生的名字。
-  return s === PROVIDER || /^(?:memoryhub|memoryhub-plugin(?:-\d+)?)$/i.test(s);
-}
-
-// 自身 provider 模型和路由组都可能把请求导回 memoryhub，形成回环，全部过滤。
-export function isOwnOrRoutingGroup(model) {
-  const id = String(model?.id ?? "");
-  const owner = String(model?.owned_by ?? "");
-  if (isOwnProviderName(owner)) return true;
-  if (isOwnProviderName(id.split("/")[0])) return true;
-  if (/routing group/i.test(String(model?.magpie_label ?? ""))) return true;
-  if (/^auto\//.test(id)) return true;
-  return false;
-}
-
-export function mapModel(raw) {
-  const id = String(raw?.id ?? "");
-  const context = Number(raw.context_window ?? raw.context_length ?? raw.limit?.context ?? 0) || undefined;
-  const output = Number(raw.max_output_tokens ?? raw.limit?.output ?? 0) || undefined;
-  const inputModalities = Array.isArray(raw.modalities?.input)
-    ? raw.modalities.input
-    : Array.isArray(raw.modalities)
-      ? raw.modalities
-      : ["text"];
-  const reasoning = raw.reasoning === true;
-  const attachment = inputModalities.some((m) => m === "image" || m === "pdf" || m === "file");
-  const toolCall = raw.tool_call !== false;
-
-  const model = {
-    id,
-    name: String(raw.display_name || raw.name || id),
-    tool_call: toolCall,
-    reasoning,
-    attachment,
-    modalities: { input: inputModalities, output: ["text"] },
-    capabilities: {
-      reasoning,
-      toolcall: toolCall,
-      attachment,
-      input: Object.fromEntries(inputModalities.map((m) => [m, true])),
-    },
-  };
-
-  if (context || output) {
-    model.limit = {
-      ...(context ? { context } : {}),
-      ...(output ? { output } : {}),
-    };
-  }
-
-  const levels = Array.isArray(raw.reasoning_levels)
-    ? raw.reasoning_levels
-    : Array.isArray(raw.supported_reasoning_levels)
-      ? raw.supported_reasoning_levels.map((item) => item?.effort).filter(Boolean)
-      : [];
-  if (levels.length) {
-    model.variants = Object.fromEntries(levels.map((level) => [String(level), {}]));
-  }
-
-  if (context && context >= 1000000) model.tag = "1M context";
-
-  if (raw.pricing && typeof raw.pricing === "object") {
-    const num = (v) => {
-      const n = Number(v);
-      return Number.isFinite(n) && n >= 0 ? n : undefined;
-    };
-    const input = num(raw.pricing.prompt);
-    const out = num(raw.pricing.completion);
-    if (input !== undefined && out !== undefined) {
-      model.cost = { input: input * 1e6, output: out * 1e6 };
-      const read = num(raw.pricing.input_cache_read);
-      const write = num(raw.pricing.input_cache_write);
-      if (read !== undefined || write !== undefined) {
-        model.cost.cache = {
-          ...(read !== undefined ? { read: read * 1e6 } : {}),
-          ...(write !== undefined ? { write: write * 1e6 } : {}),
-        };
-      }
-    }
-  }
-
-  return model;
-}
-
-export async function listGatewayModels(gateway) {
-  const fetchFn = globalThis.fetch;
-  async function getModels(base, headers) {
-    const res = await fetchFn(`${base}/v1/models`, { headers });
-    if (!res.ok) {
-      const err = new Error(`网关模型列表请求失败：HTTP ${res.status}`);
-      err.status = res.status;
-      throw err;
-    }
-    const body = await res.json();
-    if (Array.isArray(body?.data)) return body.data;
-    if (Array.isArray(body?.models)) return body.models;
-    return [];
-  }
-
-  if (gateway.mode === "local") {
-    try {
-      return await getModels(gateway.loopback, {});
-    } catch (err) {
-      if ((err?.status === 401 || err?.status === 403) && gateway.key) {
-        return getModels(gateway.loopback, { authorization: `Bearer ${gateway.key}` });
-      }
-      throw err;
-    }
-  }
-  return getModels(gateway.root, { authorization: `Bearer ${gateway.key}` });
-}
-
-export function fallbackModels(models, why) {
-  const out = { ...(models || {}) };
-  out[Symbol.for("magpie.fellBack")] = true;
-  out[Symbol.for("magpie.fellBackWhy")] = why;
-  return out;
 }

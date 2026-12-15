@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录 MemoryHub</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<main class="card">
+  <div class="head">
+    <div class="badge">MH</div>
+    <div>
+      <h1 id="pageTitle">登录 MemoryHub</h1>
+      <p class="sub">Magpie · 连接 MemoryHub 实例与模型网关</p>
+    </div>
+  </div>
+
+  <form id="form" novalidate>
+    <fieldset id="fields" disabled>
+      <section class="section">
+        <div class="sec-head"><div class="sec-title"><span class="sec-no">1</span>MemoryHub 接入地址</div></div>
+        <div class="field">
+          <label for="panelUrl">MemoryHub 面板地址<span>可选</span></label>
+          <div class="input-wrap">
+            <input id="panelUrl" type="text" autocomplete="off" placeholder="http://host:8125">
+            <button class="btn btn-small" type="button" id="loadAddresses">获取地址列表</button>
+          </div>
+          <div class="help">可粘贴面板页面地址。手动填写客户端地址时，面板地址可留空。</div>
+          <div id="panelMsg" role="status" class="msg"></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><div class="sec-title"><span class="sec-no">2</span>客户端接入地址</div></div>
+        <div class="field">
+          <label for="clientBase">客户端类型与实例</label>
+          <select id="clientBase" required disabled>
+            <option value="">请先填写面板地址并获取接入地址</option>
+          </select>
+          <div class="preview" id="basePreview" hidden>
+            <code id="basePreviewText"></code>
+            <button class="btn btn-small" type="button" id="copyBase">复制</button>
+          </div>
+          <div class="field" id="manualBaseField" hidden>
+            <label for="manualBase">手动填写客户端接入地址</label>
+            <input id="manualBase" type="text" autocomplete="off" placeholder="http://host:8096/claude-code/default">
+            <div class="help">可粘贴完整客户端接入地址；请求时会自动补全 /v1，已包含 /v1 不会重复拼接。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><div class="sec-title"><span class="sec-no">3</span>MemoryHub 用户 Key</div></div>
+        <div class="field">
+          <label for="userKey">用户 Key<span hidden>已保存，可留空</span></label>
+          <div class="input-wrap">
+            <input id="userKey" aria-describedby="userKeyHint" type="password" autocomplete="off" placeholder="sk-mem-…（MemoryHub 面板 API Keys 页面获取）">
+            <button class="btn btn-small" type="button" id="toggleUserKey">显示</button>
+          </div>
+          <div class="help"><span id="userKeyHint">来自 MemoryHub 面板的 API Keys 页面。</span></div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head"><div class="sec-title"><span class="sec-no">4</span>模型服务</div></div>
+        <div class="field">
+          <label for="gateway">模型服务来源</label>
+          <select id="gateway" required></select>
+          <div class="help">推理时，网关地址和密钥将发送给所选 MemoryHub 实例。请只连接可信服务。</div>
+          <div class="summary-card" id="gatewaySummary" hidden></div>
+        </div>
+        <div id="manualGatewayFields" hidden>
+          <div class="field">
+            <label for="manualUrl">模型服务地址</label>
+            <input id="manualUrl" type="text" autocomplete="off" placeholder="https://api.deepseek.com">
+            <div class="help">支持模型服务或网关的 API 地址。</div>
+          </div>
+          <div class="field">
+            <label for="manualKey">模型服务密钥（API Key）<span hidden>已保存，可留空</span></label>
+            <div class="input-wrap">
+              <input id="manualKey" type="password" autocomplete="off" placeholder="模型服务 API Key（不是 MemoryHub 用户 Key）">
+              <button class="btn btn-small" type="button" id="toggleManualKey">显示</button>
+            </div>
+            <div class="help">用于获取模型列表和调用模型，与 MemoryHub 用户 Key 不同。</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="sec-head">
+          <div class="sec-title"><span class="sec-no">5</span>可用模型</div>
+          <button class="btn btn-small" type="button" id="refreshModels">刷新模型列表</button>
+        </div>
+        <div class="models-toolbar">
+          <div class="models-summary" id="modelSummary" role="status">选择模型服务后自动加载可用模型</div>
+        </div>
+        <details class="models" id="modelDetails" hidden>
+          <summary aria-label="选择启用的模型，至少一个">选择启用的模型</summary>
+          <div class="models-body">
+            <input id="modelSearch" type="search" aria-label="搜索模型" placeholder="搜索服务商、模型名称或 ID">
+            <div class="models-actions">
+              <span class="models-summary" id="modelSelected"></span>
+              <button class="btn btn-small" type="button" id="selectAllModels">全选</button>
+              <button class="btn btn-small" type="button" id="clearModels">清空</button>
+              <button class="btn btn-small" type="button" id="invertModels">反选</button>
+            </div>
+            <div class="model-list" id="modelList"></div>
+          </div>
+        </details>
+      </section>
+
+      <details class="diagnostics">
+        <summary>连接诊断</summary>
+        <dl id="diagnostics"></dl>
+        <p class="help">仅检查面板实例和网关模型列表，未验证用户 Key 或发起推理。</p>
+      </details>
+    </fieldset>
+    <div id="formError" class="alert err" hidden role="alert" tabindex="-1"></div>
+    <div class="actions">
+      <button class="btn" type="button" id="cancel">取消</button>
+      <button class="btn btn-primary" type="submit" id="submit" disabled>登录并返回 Magpie</button>
+    </div>
+    <p class="footer-note">此页面由本机 Magpie 临时启动，配置保存在本机；页面 5 分钟内有效。</p>
+  </form>
+
+  <div class="success" id="success" hidden role="status" tabindex="-1">
+    <div class="tick">✓</div>
+    <h2>登录成功</h2>
+    <p id="successText">配置已提交，无需再次保存。若未自动切换，请从任务栏或程序坞打开 Magpie。</p>
+    <button class="btn" type="button" id="closeWindow">关闭此页</button>
+  </div>
+</main>
+<script>{{JS}}</script>
+</body>
+</html>
